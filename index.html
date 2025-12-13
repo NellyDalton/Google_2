@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智批 Pro V6 - 故障诊断专用版</title>
+    <style>
+        :root { --primary: #00695c; --bg-dark: #202124; --text-main: #333; }
+        body { font-family: "PingFang SC", sans-serif; height: 100vh; display: flex; flex-direction: column; margin: 0; background: #f5f5f5; overflow: hidden; }
+        
+        /* 顶部 */
+        header { height: 60px; background: white; border-bottom: 1px solid #ddd; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; z-index: 10; }
+        .brand { color: var(--primary); font-size: 20px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+        .tag { background: #e0f2f1; color: var(--primary); font-size: 11px; padding: 2px 6px; border-radius: 4px; font-weight: normal; }
+        
+        .btn { padding: 8px 18px; background: var(--primary); color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 14px; }
+        .btn:hover { background: #004d40; }
+        .btn-outline { background: white; color: #555; border: 1px solid #ccc; margin-right: 10px; }
+        .btn-outline:hover { border-color: var(--primary); color: var(--primary); }
+        
+        /* 主体 */
+        main { flex: 1; display: flex; }
+        .viewport { flex: 1.6; background: var(--bg-dark); position: relative; display: flex; justify-content: center; align-items: center; overflow: hidden; }
+        .sidebar { flex: 1; min-width: 450px; background: white; border-left: 1px solid #ddd; display: flex; flex-direction: column; }
+        
+        /* 画布 */
+        .canvas-container { position: relative; box-shadow: 0 10px 30px rgba(0,0,0,0.5); transition: transform 0.1s; }
+        #essay-img { display: block; max-width: none; }
+        #draw-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        
+        /* 结果区 */
+        .content { padding: 20px; flex: 1; overflow-y: auto; background: #f9f9f9; }
+        .card { border: 1px solid #eee; padding: 15px; margin-bottom: 15px; border-radius: 8px; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,0.02); }
+        .score-display { text-align: center; font-size: 56px; color: var(--primary); font-weight: 800; padding: 20px 0; border-bottom: 1px solid #eee; background: #fff; }
+        
+        /* Loading & Modal */
+        .loader { position: absolute; inset: 0; background: rgba(255,255,255,0.95); z-index: 50; display: none; flex-direction: column; align-items: center; justify-content: center; }
+        .spinner { width: 40px; height: 40px; border: 4px solid #eee; border-top-color: var(--primary); border-radius: 50%; animation: spin 1s infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        
+        .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 100; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(2px); }
+        .modal-box { background: white; width: 420px; padding: 30px; border-radius: 12px; box-shadow: 0 20px 50px rgba(0,0,0,0.3); animation: fadeUp 0.3s ease; }
+        @keyframes fadeUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        .input-key { width: 100%; padding: 12px; margin: 15px 0; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+<div class="modal" id="keyModal" style="display:none">
+    <div class="modal-box">
+        <h3 style="margin-top:0; color:var(--primary)">🔧 接入智谱 AI (GLM-4V)</h3>
+        <p style="font-size:13px; color:#d32f2f; background:#ffebee; padding:10px; border-radius:6px; line-height: 1.5;">
+            ⚠️ <b>严重提示：</b><br>
+            本地运行必须开启浏览器的 <b>Allow CORS</b> 插件。<br>
+            并请务必在插件设置中勾选 <b>"允许访问文件网址 (Allow access to file URLs)"</b>。
+        </p>
+        <input type="password" id="apiKeyInput" class="input-key" placeholder="在此粘贴 API Key (sk-...)">
+        <div style="text-align: right; gap: 10px; display: flex; justify-content: flex-end;">
+            <button class="btn btn-outline" onclick="closeKeyModal()">先用演示版</button>
+            <button class="btn" onclick="saveKey()">保存并开始</button>
+        </div>
+        <p style="font-size:12px; color:#666; margin:10px 0 0;">提示：Key 存在本地会有泄露风险，公共电脑建议只输入一次。</p>
+    </div>
+</div>
+
+<header>
+    <div class="brand">🦉 智批 Pro <span class="tag">V6.0 诊断版</span></div>
+    <div>
+        <button class="btn btn-outline" onclick="openKeyModal()">🔑 设置 Key</button>
+        <button class="btn" onclick="document.getElementById('fileInput').click()">📷 上传图片</button>
+    </div>
+</header>
+
+<main>
+    <div class="viewport" id="viewport">
+        <div class="canvas-container" id="canvasContainer">
+            <img id="essay-img">
+            <canvas id="draw-canvas"></canvas>
+        </div>
+        <div id="tip-text" style="position: absolute; color: rgba(255,255,255,0.5); pointer-events: none; text-align: center;">
+            <div style="font-size: 48px; margin-bottom: 10px;">🖼️</div>
+            <div>请上传作文图片</div>
+        </div>
+    </div>
+
+    <div class="sidebar">
+        <div class="loader" id="loader">
+            <div class="spinner"></div>
+            <h4 style="margin: 15px 0 5px 0; color: var(--primary)">AI 正在阅卷...</h4>
+            <p style="font-size: 12px; color: #666">正在调用 GLM-4V-Flash 模型</p>
+        </div>
+        <div class="content" id="resultArea">
+            <div style="text-align:center; color:#999; margin-top:50px">
+                暂无数据，请上传图片开始批改<br>
+                <small style="opacity: 0.6">若连接失败，系统将显示故障原因</small>
+            </div>
+        </div>
+    </div>
+</main>
+
+<input type="file" id="fileInput" accept="image/*" style="display:none">
+
+<script>
+    // 1. 初始化
+    let API_KEY = sessionStorage.getItem('zp_key') || localStorage.getItem('zp_key') || '';
+    if(!API_KEY) {
+        setTimeout(() => document.getElementById('keyModal').style.display = 'flex', 500);
+    }
+    
+    function openKeyModal() { document.getElementById('keyModal').style.display = 'flex'; }
+    function closeKeyModal() { document.getElementById('keyModal').style.display = 'none'; }
+    function saveKey() {
+        const val = document.getElementById('apiKeyInput').value.trim();
+        if(val) {
+            API_KEY = val;
+            sessionStorage.setItem('zp_key', API_KEY);
+            localStorage.removeItem('zp_key');
+            alert("✅ Key 已保存！请上传图片测试。\n提示：关闭窗口后 Key 会失效，保障安全。");
+            closeKeyModal();
+        } else {
+            alert("请输入有效的 Key");
+        }
+    }
+    if(API_KEY) document.getElementById('apiKeyInput').value = API_KEY;
+
+    // 2. 图片处理
+    const fileInput = document.getElementById('fileInput');
+    const imgEl = document.getElementById('essay-img');
+    const canvas = document.getElementById('draw-canvas');
+    const ctx = canvas.getContext('2d');
+
+    let scale = 1;
+    let isDown = false, startX = 0, startY = 0, tX = 0, tY = 0;
+    const vp = document.getElementById('viewport');
+    const box = document.getElementById('canvasContainer');
+
+    const applyTransform = () => {
+        box.style.transform = `translate(${tX}px, ${tY}px) scale(${scale})`;
+    };
+
+    fileInput.onchange = (e) => {
+        const file = e.target.files[0];
+        fileInput.value = '';
+        if(!file) return;
+        
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = (evt) => {
+            imgEl.src = evt.target.result;
+            imgEl.onload = () => {
+                // 自适应缩放
+                const fitScale = Math.min(vp.clientWidth / imgEl.naturalWidth, vp.clientHeight / imgEl.naturalHeight) * 0.9;
+                scale = fitScale;
+                tX = 0; tY = 0;
+                applyTransform();
+                
+                canvas.width = imgEl.naturalWidth;
+                canvas.height = imgEl.naturalHeight;
+                document.getElementById('tip-text').style.display = 'none';
+                
+                // 清空旧结果
+                document.getElementById('resultArea').innerHTML = '';
+                ctx.clearRect(0,0,canvas.width,canvas.height);
+
+                startAnalysis();
+            }
+        }
+    };
+
+    // 3. 核心分析 (含详细错误报告)
+    async function startAnalysis() {
+        document.getElementById('loader').style.display = 'flex';
+
+        // 压缩图片
+        const compressed = await compressImage(imgEl);
+
+        if(!API_KEY) {
+            alert("⚠️ 未设置 API Key，即将展示演示数据。\n\n如需真实批改，请点击右上角‘设置 Key’。");
+            finishAnalysis(structureData(MOCK_DATA));
+            return;
+        }
+
+        const sysPrompt = `你是一位语文老师，请严格返回 JSON，字段包含：\n{
+  "total_score": 92,
+  "rubric": {
+    "content": { "score": 24, "max": 30, "reason": "中心明确，但细节略少" },
+    "structure": { "score": 18, "max": 20, "reason": "段落清晰，结尾略仓促" },
+    "language": { "score": 28, "max": 30, "reason": "有好词句，个别病句" },
+    "handwriting": { "score": 22, "max": 20, "reason": "书写情况说明，可选" }
+  },
+  "ocr": "识别的正文",
+  "highlights": ["好词好句1", "好词好句2"],
+  "suggestions": ["整体提升建议1", "整体提升建议2"],
+  "errors": [
+    {
+      "type": "错别字/病句/标点/搭配/语序/格式",
+      "severity": "minor/major",
+      "text": "原句片段",
+      "fix": "修改后片段",
+      "explain": "为什么错（规则/语感）",
+      "pos": [ymin, xmin, ymax, xmax]
+    }
+  ],
+  "rewrite": {
+    "polished": "润色后的全文",
+    "paragraph_tips": [{"p":1,"tip":"该段的改进建议"}]
+  }
+}\n坐标 pos 必须是 0-1000 的整数。`;
+
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 30000);
+            const res = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+                method: "POST",
+                signal: controller.signal,
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${API_KEY}`
+                },
+                body: JSON.stringify({
+                    model: "glm-4v-flash",
+                    messages: [
+                        { role: "user", content: [
+                            { type: "text", text: sysPrompt },
+                            { type: "image_url", image_url: { url: compressed } }
+                        ]}
+                    ],
+                    temperature: 0.1,
+                    max_tokens: 1500
+                })
+            });
+            clearTimeout(timer);
+
+            // --- 🚨 错误捕捉核心 ---
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                const code = errData.error?.code || res.status;
+                const msg = errData.error?.message || res.statusText;
+                throw new Error(`[API错误 ${code}] ${msg}`);
+            }
+
+            const data = await res.json();
+            const content = Array.isArray(data.choices?.[0]?.message?.content)
+                ? data.choices[0].message.content.map(part => part.text || '').join('\n')
+                : (data.choices?.[0]?.message?.content || '');
+            const parsed = safeJsonParse(content);
+            finishAnalysis(structureData(parsed));
+
+        } catch (e) {
+            console.error("Diagnosis:", e);
+            
+            // --- 🔍 智能诊断逻辑 ---
+            let errorMsg = e.message;
+            let solution = "请检查网络或稍后重试。";
+
+            if (errorMsg.includes("Failed to fetch") || errorMsg.includes('AbortError')) {
+                errorMsg = "浏览器拦截了请求 (CORS 跨域错误或请求超时)";
+                solution = "👉 原因：你在本地文件运行，但插件权限不够，或请求超时。\n✅ 解决：请在浏览器插件设置中，打开 Allow CORS 的【允许访问文件网址】开关，并确保插件是 ON 状态。";
+            } else if (errorMsg.includes("invalid_api_key") || errorMsg.includes("401")) {
+                errorMsg = "API Key 无效 (401)";
+                solution = "👉 原因：Key 复制错误或已过期。\n✅ 解决：请点击右上角‘设置 Key’重新粘贴。";
+            } else if (errorMsg.includes("400")) {
+                errorMsg = "图片请求错误 (400)";
+                solution = "👉 原因：图片可能太大或格式不支持。\n✅ 解决：代码已自动压缩，请尝试换一张图。";
+            }
+
+            alert(`❌ 批改失败！\n\n原因：${errorMsg}\n\n${solution}\n\n(点击确定后显示演示数据)`);
+            finishAnalysis(structureData(MOCK_DATA));
+        }
+    }
+
+    function structureData(data) {
+        if(!data) return MOCK_DATA;
+        const totalScore = data.total_score ?? data.score ?? 0;
+        const rubric = data.rubric || {};
+        const errors = data.errors || [];
+        return {
+            total_score: totalScore,
+            rubric,
+            ocr: data.ocr || '',
+            highlights: data.highlights || [],
+            suggestions: data.suggestions || [],
+            errors,
+            comment: data.comment || data.summary || '',
+            rewrite: data.rewrite || {}
+        };
+    }
+
+    function finishAnalysis(data) {
+        document.getElementById('loader').style.display = 'none';
+        const div = document.getElementById('resultArea');
+        div.innerHTML = '';
+
+        const scoreBox = document.createElement('div');
+        scoreBox.className = 'score-display';
+        scoreBox.textContent = `${data.total_score || 0}`;
+        const scoreSuffix = document.createElement('span');
+        scoreSuffix.style.cssText = 'font-size:20px; color:#999; font-weight:normal';
+        scoreSuffix.textContent = '分';
+        scoreBox.appendChild(scoreSuffix);
+        div.appendChild(scoreBox);
+
+        const commentBox = document.createElement('div');
+        commentBox.style.cssText = 'background:#e0f2f1; padding:15px; border-radius:8px; color:#00695c; font-size:14px; line-height:1.6; margin-bottom:20px; border-left:4px solid var(--primary);';
+        commentBox.innerHTML = `<b>👨‍🏫 老师点评：</b><br>${escapeHTML(data.comment || '暂无点评')}`;
+        div.appendChild(commentBox);
+
+        const rubricTitle = document.createElement('h4');
+        rubricTitle.style.marginBottom = '10px';
+        rubricTitle.textContent = '📊 分项得分';
+        div.appendChild(rubricTitle);
+
+        const rubricCard = document.createElement('div');
+        rubricCard.className = 'card';
+        if (Object.keys(data.rubric || {}).length === 0) {
+            rubricCard.textContent = '模型未返回分项评分。';
+        } else {
+            Object.entries(data.rubric).forEach(([k,v]) => {
+                const row = document.createElement('div');
+                row.style.marginBottom = '8px';
+                row.innerHTML = `<b>${escapeHTML(k)}：</b> ${(v?.score ?? '-')}/${v?.max ?? '-'} <span style="color:#666; font-size:13px;">${escapeHTML(v?.reason || '')}</span>`;
+                rubricCard.appendChild(row);
+            });
+        }
+        div.appendChild(rubricCard);
+
+        const ocrTitle = document.createElement('h4');
+        ocrTitle.style.marginBottom = '10px';
+        ocrTitle.textContent = '📄 识别原文';
+        div.appendChild(ocrTitle);
+
+        const ocrCard = document.createElement('div');
+        ocrCard.className = 'card';
+        ocrCard.style.cssText += 'font-size:14px; color:#555; line-height:1.8; white-space:pre-wrap;';
+        ocrCard.textContent = data.ocr || '未识别到正文';
+        div.appendChild(ocrCard);
+
+        const highlightTitle = document.createElement('h4');
+        highlightTitle.style.marginBottom = '10px';
+        highlightTitle.textContent = `🌟 亮点 (${data.highlights.length})`;
+        div.appendChild(highlightTitle);
+
+        const highlightCard = document.createElement('div');
+        highlightCard.className = 'card';
+        if (data.highlights.length === 0) {
+            highlightCard.textContent = '模型未提取亮点';
+        } else {
+            const ul = document.createElement('ul');
+            data.highlights.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = item;
+                ul.appendChild(li);
+            });
+            highlightCard.appendChild(ul);
+        }
+        div.appendChild(highlightCard);
+
+        const suggestionTitle = document.createElement('h4');
+        suggestionTitle.style.marginBottom = '10px';
+        suggestionTitle.textContent = `🧭 改进建议 (${data.suggestions.length})`;
+        div.appendChild(suggestionTitle);
+
+        const suggestionCard = document.createElement('div');
+        suggestionCard.className = 'card';
+        if (data.suggestions.length === 0) {
+            suggestionCard.textContent = '模型未返回改进建议';
+        } else {
+            const ul = document.createElement('ul');
+            data.suggestions.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = item;
+                ul.appendChild(li);
+            });
+            suggestionCard.appendChild(ul);
+        }
+        div.appendChild(suggestionCard);
+
+        const rewriteTitle = document.createElement('h4');
+        rewriteTitle.style.marginBottom = '10px';
+        rewriteTitle.textContent = '📝 润色示例';
+        div.appendChild(rewriteTitle);
+
+        const rewriteCard = document.createElement('div');
+        rewriteCard.className = 'card';
+        if (data.rewrite?.polished) {
+            const polished = document.createElement('div');
+            polished.style.whiteSpace = 'pre-wrap';
+            polished.style.marginBottom = '10px';
+            polished.textContent = data.rewrite.polished;
+            rewriteCard.appendChild(polished);
+        }
+        if (Array.isArray(data.rewrite?.paragraph_tips) && data.rewrite.paragraph_tips.length > 0) {
+            data.rewrite.paragraph_tips.forEach(tip => {
+                const item = document.createElement('div');
+                item.style.marginBottom = '8px';
+                item.textContent = `第 ${tip.p} 段：${tip.tip}`;
+                rewriteCard.appendChild(item);
+            });
+        }
+        if (!rewriteCard.childNodes.length) {
+            rewriteCard.textContent = '暂无润色示例';
+        }
+        div.appendChild(rewriteCard);
+
+        const errTitle = document.createElement('h4');
+        errTitle.style.marginBottom = '10px';
+        errTitle.textContent = `🔍 纠错详情 (${(data.errors||[]).length}处)`;
+        div.appendChild(errTitle);
+
+        // 绘制红框
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        currentBoxes = [];
+        if(!data.errors || data.errors.length === 0) {
+            const none = document.createElement('div');
+            none.style.textAlign = 'center';
+            none.style.color = '#999';
+            none.textContent = '🎉 本文没有发现明显错误';
+            div.appendChild(none);
+        }
+
+        (data.errors || []).forEach((item, i) => {
+            // 生成右侧卡片
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.style.cursor = 'pointer';
+            card.style.borderLeft = '4px solid #d32f2f';
+
+            const header = document.createElement('div');
+            header.style.display = 'flex';
+            header.style.justifyContent = 'space-between';
+            header.style.marginBottom = '5px';
+
+            const tag = document.createElement('span');
+            tag.style.cssText = 'background:#ffebee; color:#d32f2f; padding:2px 6px; border-radius:4px; font-size:12px; font-weight:bold;';
+            tag.textContent = `#${i+1} 纠错`;
+            header.appendChild(tag);
+
+            const link = document.createElement('span');
+            link.style.cssText = 'font-size:12px; color:#00695c;';
+            link.textContent = '点击定位 >';
+            header.appendChild(link);
+            card.appendChild(header);
+
+            const body = document.createElement('div');
+            body.innerHTML = `<span style="text-decoration:line-through; color:#999; margin-right:5px;">${escapeHTML(item.text || '')}</span> <span style="font-weight:bold; color:#d32f2f">${escapeHTML(item.fix || '')}</span>`;
+            card.appendChild(body);
+
+            if (item.explain) {
+                const explain = document.createElement('div');
+                explain.style.cssText = 'margin-top:6px; color:#555; font-size:13px; line-height:1.4;';
+                explain.textContent = item.explain;
+                card.appendChild(explain);
+            }
+
+            card.addEventListener('click', () => highlight(i));
+            div.appendChild(card);
+            
+            // 绘制 Canvas 红框
+            if(item.pos) {
+                const [ymin, xmin, ymax, xmax] = item.pos;
+                const w = canvas.width, h = canvas.height;
+                // 智谱返回的是0-1000归一化坐标
+                const rx = (xmin/1000)*w;
+                const ry = (ymin/1000)*h;
+                const rw = ((xmax-xmin)/1000)*w;
+                const rh = ((ymax-ymin)/1000)*h;
+
+                ctx.strokeStyle = "rgba(211, 47, 47, 0.8)";
+                ctx.lineWidth = Math.max(3, w*0.005);
+                ctx.strokeRect(rx, ry, rw, rh);
+                
+                ctx.fillStyle = "rgba(211, 47, 47, 0.1)";
+                ctx.fillRect(rx, ry, rw, rh);
+
+                currentBoxes.push({rx, ry, rw, rh});
+            } else {
+                currentBoxes.push(null);
+            }
+        });
+    }
+
+    // 辅助：高亮定位
+    let currentBoxes = [];
+    window.highlight = (idx) => {
+        const boxInfo = currentBoxes[idx];
+        if(!boxInfo) {
+            alert(`已定位到第 ${idx+1} 处错误，请查看详情。`);
+            return;
+        }
+        const {rx, ry, rw, rh} = boxInfo;
+        const cx = rx + rw/2;
+        const cy = ry + rh/2;
+        const targetX = vp.clientWidth / 2 - cx * scale;
+        const targetY = vp.clientHeight / 2 - cy * scale;
+        tX = targetX;
+        tY = targetY;
+        applyTransform();
+
+        // 闪烁效果
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 215, 0, 0.9)';
+        ctx.lineWidth = Math.max(5, canvas.width*0.006);
+        ctx.strokeRect(rx, ry, rw, rh);
+        setTimeout(() => {
+            ctx.restore();
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+            currentBoxes.forEach(box => {
+                if(!box) return;
+                ctx.strokeStyle = "rgba(211, 47, 47, 0.8)";
+                ctx.lineWidth = Math.max(3, canvas.width*0.005);
+                ctx.strokeRect(box.rx, box.ry, box.rw, box.rh);
+                ctx.fillStyle = "rgba(211, 47, 47, 0.1)";
+                ctx.fillRect(box.rx, box.ry, box.rw, box.rh);
+            });
+        }, 350);
+    };
+
+    function escapeHTML(str='') {
+        return str.replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
+    }
+
+    function safeJsonParse(content) {
+        if(typeof content !== 'string') return content;
+        const cleaned = content.replace(/```json|```/gi, '').trim();
+        try {
+            return JSON.parse(cleaned);
+        } catch (_) {
+            const match = cleaned.match(/\{[\s\S]*\}/);
+            if(match) {
+                try { return JSON.parse(match[0]); } catch(e) { console.error('Partial JSON parse failed', e); }
+            }
+            return {};
+        }
+    }
+
+    // 图片压缩工具
+    function compressImage(img) {
+        const cvs = document.createElement('canvas');
+        const max = 1024; // 限制最大边长
+        let w = img.naturalWidth, h = img.naturalHeight;
+        if(w > max || h > max) {
+            const ratio = Math.min(max/w, max/h);
+            w *= ratio; h *= ratio;
+        }
+        cvs.width = w; cvs.height = h;
+        cvs.getContext('2d').drawImage(img, 0, 0, w, h);
+        return Promise.resolve(cvs.toDataURL('image/jpeg', 0.8));
+    }
+
+    const MOCK_DATA = {
+        total_score: 92,
+        comment: "【这是演示数据】真实的 AI 连接失败了。请检查是否开启了 CORS 插件的文件访问权限。",
+        rubric: {
+            content: { score: 24, max: 30, reason: "中心明确，但细节略少" },
+            structure: { score: 18, max: 20, reason: "段落清晰，结尾略仓促" },
+            language: { score: 28, max: 30, reason: "有好词句，个别病句" },
+            handwriting: { score: 22, max: 20, reason: "整体书写情况提示" }
+        },
+        highlights: ["描写了具体的场景", "情感表达自然"],
+        suggestions: ["可以加入更多人物动作细节", "结尾再升华主题会更好"],
+        ocr: "国庆节老家...\n今早，我在打篮球的时候...",
+        rewrite: {
+            polished: "今早，我在校园的篮筐下挥汗如雨......",
+            paragraph_tips: [{p:1, tip:"补充动作描写"}]
+        },
+        errors: [
+            { text: "打蓝球", fix: "打篮球", explain: "蓝球为错别字，应为篮球", pos: [220, 200, 260, 300] }, 
+            { text: "普普通通", fix: "普通的", explain: "表意重复，可简化为普通的", pos: [600, 240, 650, 400] }
+        ]
+    };
+    
+    // 简单的视图拖拽
+    vp.onmousedown = e => { isDown=true; startX=e.clientX-tX; startY=e.clientY-tY; vp.style.cursor='grabbing'; };
+    window.onmousemove = e => { if(isDown) { tX=e.clientX-startX; tY=e.clientY-startY; applyTransform(); }};
+    window.onmouseup = () => { isDown=false; vp.style.cursor='default'; };
+
+</script>
+</body>
+</html>
